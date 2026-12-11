@@ -36,7 +36,7 @@ async function anthropic() {
   return { ok: r.ok, status: r.status };
 }
 async function firecrawl() {
-  const r = await fetch('https://api.firecrawl.dev/v1/team/credit-usage', { headers: { authorization: `Bearer ${process.env.FIRECRAWL_API_KEY}` } });
+  const r = await fetch('https://api.firecrawl.dev/v2/team/credit-usage', { headers: { authorization: `Bearer ${process.env.FIRECRAWL_API_KEY}` } });
   return { ok: r.ok, status: r.status };
 }
 async function dataforseo() {
