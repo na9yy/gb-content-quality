@@ -20,7 +20,8 @@ export async function POST(req) {
     if (action === 'discover') return NextResponse.json(await discoverProducts());
     if (action === 'run') {
       const q = await enqueueSegment(segment, mode);
-      const w = q.added ? await startWorkers(new URL(req.url).origin, workers) : { started: 0 };
+      // Always top up workers: pages may already be pending from an earlier run.
+      const w = await startWorkers(new URL(req.url).origin, workers);
       return NextResponse.json({ ...q, ...w });
     }
     return NextResponse.json({ error: 'Unknown action' }, { status: 400 });

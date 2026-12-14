@@ -24,6 +24,12 @@ export function ImportView({ onChanged }) {
   useEffect(() => { load(); }, []);
   // Auto-refresh while the queue is working.
   useEffect(() => { if (!active) return; const t = setInterval(load, 4000); return () => clearInterval(t); }, [active]);
+  const kicked = useRef(0);
+  useEffect(() => {
+    if (!st?.stalled || Date.now() - kicked.current < 60000) return;
+    kicked.current = Date.now();
+    api('/api/queue/start', { method: 'POST', body: JSON.stringify({ workers }) }).then(j => { if (j.started) setMsg(`Queue had stalled. Restarted ${j.started} workers.`); load(); }).catch(() => {});
+  }, [st]);
 
   async function add(andStart) {
     setMsg('Adding…');
@@ -60,7 +66,7 @@ export function ImportView({ onChanged }) {
         {msg && <div className="cq-faint-i">{msg}</div>}
       </div>
       <div className="cq-panel">
-        <div className="cq-panel-head"><b>Queue</b>{active && <span className="cq-live"><span className="cq-dot" />Working · ~{eta} min left</span>}<button className="cq-link" onClick={load}>Refresh</button></div>
+        <div className="cq-panel-head"><b>Queue</b>{active && <span className="cq-live"><span className="cq-dot" />Working · {st?.workers ?? 0} workers · ~{eta} min left</span>}<button className="cq-link" onClick={load}>Refresh</button></div>
         {total > 0 && <div className="cq-bar"><div style={{ width: `${(fin / total) * 100}%`, background: 'var(--up)' }} /></div>}
         <div className="cq-kpis">
           <div><span>Pending</span><b>{n(c.pending)}</b></div><div><span>Running</span><b style={{ color: c.running ? 'var(--blue-light)' : undefined }}>{n(c.running)}</b></div>
@@ -74,7 +80,7 @@ export function ImportView({ onChanged }) {
           <button className="btn sm ghost" onClick={() => clear('finished')}>Clear finished</button>
           <button className="btn sm ghost" onClick={() => clear('pending')} disabled={!c.pending}>Stop (clear pending)</button>
         </div>
-        <p className="cq-help">Runs on the server: close the tab anytime. ~25s per page per worker, so 4 workers ≈ 10 pages/min. More workers = faster, up to your Firecrawl plan's per-minute limit. If Firecrawl says slow down, pages wait and retry automatically (shown as Waiting), they don't fail. Anything left over also runs nightly at 03:17 UTC.</p>
+        <p className="cq-help">Runs on the server: close the tab anytime. ~25s per page per worker, so 4 workers ≈ 10 pages/min. More workers = faster, up to your Firecrawl plan's per-minute limit. If Firecrawl says slow down, pages wait and retry automatically (shown as Waiting), they don't fail. Keep this tab or the Products tab open on long runs: if workers get cut off, the page restarts them within a minute.</p>
         <table className="cq-table sm"><thead><tr><th>URL</th><th>Status</th><th>When</th></tr></thead>
           <tbody>{(st?.recent || []).map(q => (
             <tr key={q.id}><td title={q.url}>{path(q.url)}</td><td><span className={`cq-qs cq-qs-${q.status}`}>{q.status === 'skipped' ? 'unchanged' : q.status}</span>{q.error && <div className="cq-faint">{q.error.slice(0, 140)}</div>}</td><td>{fmtDate(q.finished_at || q.started_at || q.created_at)}</td></tr>
@@ -268,6 +274,13 @@ export function ProductsView({ onOpen }) {
   useEffect(() => { setD(null); setLimit(200); load(seg); try { localStorage.setItem('cq_seg', seg); } catch {} }, [seg]);
   useEffect(() => { api('/api/usage').then(u => { const c = u.app?.claude?.avgCostPerCheck; if (c) setCost(c); }).catch(() => {}); }, []);
   const queued = d?.segments?.find(x => x.key === 'all')?.queued || 0;
+  // Watchdog: if the queue stalls (workers got cut off), restart them. At most once a minute.
+  const kicked = useRef(0);
+  useEffect(() => {
+    if (!d?.stalled || Date.now() - kicked.current < 60000) return;
+    kicked.current = Date.now();
+    api('/api/queue/start', { method: 'POST', body: JSON.stringify({ workers: d.want || workers }) }).then(j => { if (j.started) setMsg(`Queue had stalled. Restarted ${j.started} worker${j.started > 1 ? 's' : ''}.`); }).catch(() => {});
+  }, [d]);
   // Auto-refresh while pages are in the queue.
   useEffect(() => { if (!queued) return; const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 8000); return () => clearInterval(t); }, [queued, seg]);
 
@@ -285,8 +298,10 @@ export function ProductsView({ onOpen }) {
   async function run(segment) {
     setConfirm(null); setBusy('run'); setMsg('Queueing…');
     try { const j = await api('/api/products', { method: 'POST', body: JSON.stringify({ action: 'run', segment, mode, workers }) });
-      setMsg(!j.found ? 'Nothing to run: every page in this segment is already scored. Switch to "Everything" to re-check.'
-        : `Queued ${n(j.added)} pages${j.skipped ? ` (${n(j.skipped)} already in the queue)` : ''}. ${j.started ? `Started ${j.started} worker${j.started > 1 ? 's' : ''}.` : ''} Runs on the server, you can close the tab.`);
+      const w = j.started ? ` Started ${j.started} worker${j.started > 1 ? 's' : ''}.` : j.alreadyRunning ? ` ${j.alreadyRunning} workers already running.` : '';
+      setMsg(j.added ? `Queued ${n(j.added)} pages${j.skipped ? ` (${n(j.skipped)} already in the queue)` : ''}.${w} Runs on the server, you can close the tab.`
+        : j.pending ? `Nothing new to queue: ${n(j.pending)} pages already waiting.${w}`
+        : 'Nothing to run: every page here is already scored. Switch to "Everything" to re-check.');
       await load();
     } catch (e) { setMsg(e.message); }
     setBusy('');
@@ -305,7 +320,7 @@ export function ProductsView({ onOpen }) {
     <div>
       <div className="cq-panel">
         <div className="cq-panel-head"><b>Products</b>
-          {queued > 0 && <span className="cq-live"><span className="cq-dot" />{n(queued)} in queue</span>}
+          {queued > 0 && <span className="cq-live"><span className="cq-dot" />{n(queued)} in queue · {d?.workers || 0}/{d?.want || workers} workers{d?.stalled ? ' (stalled, restarting)' : ''}</span>}
           <span className="cq-faint-i">{d?.lastDiscovered ? `URL list updated ${fmtDate(d.lastDiscovered)}` : ''}</span>
           <button className="btn sm ghost" onClick={discover} disabled={!!busy}>{busy === 'discover' ? 'Reading sitemaps…' : 'Refresh URL list'}</button>
         </div>
@@ -327,7 +342,7 @@ export function ProductsView({ onOpen }) {
           </div>
           {cur.total > 0 && <div className="cq-bar"><div style={{ width: `${(cur.scored / cur.total) * 100}%`, background: 'var(--up)' }} /></div>}
           <div className="cq-row">
-            <button className="btn primary" onClick={() => ask(cur)} disabled={!!busy || !countFor(cur)}>Run {cur.label} ({n(countFor(cur))})</button>
+            <button className="btn primary" onClick={() => ask(cur)} disabled={!!busy || (!countFor(cur) && !cur.queued)}>Run {cur.label} ({n(countFor(cur))})</button>
             {seg !== 'all' && <button className="btn" onClick={() => ask(all)} disabled={!!busy || !countFor(all)}>Run all products ({n(countFor(all))})</button>}
             <select className="sel" value={mode} onChange={e => setMode(e.target.value)}>
               <option value="unscored">Only pages not scored yet</option>
