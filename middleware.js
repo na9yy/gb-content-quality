@@ -7,6 +7,11 @@ export async function middleware(req) {
   if (!process.env.DASHBOARD_PASSWORD) {
     return new NextResponse('Setup needed: add DASHBOARD_PASSWORD in Vercel environment variables, then redeploy.', { status: 500 });
   }
+  // Machine access for the pre-publish draft check (n8n / Claude skill): Authorization: Bearer <DRAFT_API_KEY>.
+  const apiKey = process.env.DRAFT_API_KEY || '';
+  if (apiKey.length >= 20 && req.nextUrl.pathname === '/api/draft' && req.headers.get('authorization') === `Bearer ${apiKey}`) {
+    return NextResponse.next();
+  }
   const got = req.cookies.get(COOKIE)?.value;
   if (got && got === (await authToken())) return NextResponse.next();
   if (req.nextUrl.pathname.startsWith('/api/')) return NextResponse.json({ error: 'Not logged in' }, { status: 401 });
