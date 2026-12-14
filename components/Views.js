@@ -171,6 +171,7 @@ export function TeamView() {
       <GroupTable title="By author" rows={t.byAuthor} />
       <GroupTable title="By game" rows={t.byGame} />
       <GroupTable title="By page type" rows={t.byType} />
+      {t.bySegment?.length > 0 && <GroupTable title="By product segment" rows={t.bySegment} />}
     </div>
   );
 }
@@ -244,6 +245,129 @@ export function CalibrationView({ onOpen }) {
             ))}</tbody></table>
         </div>
       </>}
+    </div>
+  );
+}
+
+/* ---------- Products ---------- */
+const PROD_SORTS = [['low', 'Lowest score'], ['high', 'Highest score'], ['unscored', 'Not scored first'], ['az', 'A–Z']];
+export function ProductsView({ onOpen }) {
+  const [seg, setSeg] = useState(() => { try { return localStorage.getItem('cq_seg') || 'all'; } catch { return 'all'; } });
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState('');
+  const [q, setQ] = useState('');
+  const [sort, setSort] = useState('low');
+  const [mode, setMode] = useState('unscored');
+  const [workers, setWorkers] = useState(4);
+  const [confirm, setConfirm] = useState(null); // { segment, label, count }
+  const [limit, setLimit] = useState(200);
+  const [cost, setCost] = useState(0.07);
+  const load = (s = seg) => api(`/api/products?segment=${s}`).then(j => { setD(j); setErr(''); }).catch(e => setErr(e.message));
+  useEffect(() => { setD(null); setLimit(200); load(seg); try { localStorage.setItem('cq_seg', seg); } catch {} }, [seg]);
+  useEffect(() => { api('/api/usage').then(u => { const c = u.app?.claude?.avgCostPerCheck; if (c) setCost(c); }).catch(() => {}); }, []);
+  const queued = d?.segments?.find(x => x.key === 'all')?.queued || 0;
+  // Auto-refresh while pages are in the queue.
+  useEffect(() => { if (!queued) return; const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 8000); return () => clearInterval(t); }, [queued, seg]);
+
+  const cur = d?.segments?.find(x => x.key === seg);
+  const all = d?.segments?.find(x => x.key === 'all');
+  const countFor = s => !s ? 0 : mode === 'unscored' ? s.total - s.scored : s.total;
+
+  async function discover() {
+    setBusy('discover'); setMsg('Reading the sitemaps…');
+    try { const j = await api('/api/products', { method: 'POST', body: JSON.stringify({ action: 'discover' }) });
+      setMsg(`Found ${n(j.total)} product URLs (${Object.entries(j.bySegment).map(([k, v]) => `${v} ${k}`).join(', ')}).`); await load();
+    } catch (e) { setMsg(e.message); }
+    setBusy('');
+  }
+  async function run(segment) {
+    setConfirm(null); setBusy('run'); setMsg('Queueing…');
+    try { const j = await api('/api/products', { method: 'POST', body: JSON.stringify({ action: 'run', segment, mode, workers }) });
+      setMsg(!j.found ? 'Nothing to run: every page in this segment is already scored. Switch to "Everything" to re-check.'
+        : `Queued ${n(j.added)} pages${j.skipped ? ` (${n(j.skipped)} already in the queue)` : ''}. ${j.started ? `Started ${j.started} worker${j.started > 1 ? 's' : ''}.` : ''} Runs on the server, you can close the tab.`);
+      await load();
+    } catch (e) { setMsg(e.message); }
+    setBusy('');
+  }
+  const ask = s => setConfirm({ segment: s.key, label: s.label, count: countFor(s) });
+
+  const rows = (d?.rows || [])
+    .filter(r => !q || `${r.url} ${r.game || ''} ${r.title || ''}`.toLowerCase().includes(q.toLowerCase()))
+    .sort((a, b) => sort === 'az' ? a.url.localeCompare(b.url)
+      : sort === 'high' ? (b.overall ?? -1) - (a.overall ?? -1)
+      : sort === 'unscored' ? (a.overall == null ? 0 : 1) - (b.overall == null ? 0 : 1) || a.url.localeCompare(b.url)
+      : (a.overall ?? 9) - (b.overall ?? 9));
+  const noCatalog = d && !all?.total;
+
+  return (
+    <div>
+      <div className="cq-panel">
+        <div className="cq-panel-head"><b>Products</b>
+          {queued > 0 && <span className="cq-live"><span className="cq-dot" />{n(queued)} in queue</span>}
+          <span className="cq-faint-i">{d?.lastDiscovered ? `URL list updated ${fmtDate(d.lastDiscovered)}` : ''}</span>
+          <button className="btn sm ghost" onClick={discover} disabled={!!busy}>{busy === 'discover' ? 'Reading sitemaps…' : 'Refresh URL list'}</button>
+        </div>
+        <div className="seg-row" style={{ marginBottom: 8 }}>
+          {(d?.segments || [{ key: 'all', label: 'All products' }]).map(s => (
+            <button key={s.key} className={`tab ${seg === s.key ? 'active' : ''}`} onClick={() => setSeg(s.key)} title={s.hint || ''}>{s.label}{s.total != null && <span className="n">{n(s.total)}</span>}</button>
+          ))}
+        </div>
+        {err && <div className="cq-err">{err}</div>}
+        {noCatalog && <div className="cq-empty">No product URLs yet. Click <b>Refresh URL list</b> to pull every EN product URL from the sitemaps (Accounts, Items, Currencies, Top Ups, Gift Cards).</div>}
+        {cur && !noCatalog && <>
+          <div className="cq-kpis">
+            <div><span>URLs</span><b>{n(cur.total)}</b></div>
+            <div><span>Scored</span><b>{n(cur.scored)} <i className="cq-faint">{cur.total ? Math.round((cur.scored / cur.total) * 100) : 0}%</i></b></div>
+            <div><span>Average score</span><b style={{ color: color(cur.avg) }}>{sc(cur.avg)}</b></div>
+            <div><span>Below 3.0</span><b style={{ color: cur.below3 ? 'var(--down)' : undefined }}>{n(cur.below3)}</b></div>
+            <div><span>In queue</span><b style={{ color: cur.queued ? 'var(--blue-light)' : undefined }}>{n(cur.queued)}</b></div>
+            <div><span>Errors</span><b style={{ color: cur.errors ? 'var(--down)' : undefined }}>{n(cur.errors)}</b></div>
+          </div>
+          {cur.total > 0 && <div className="cq-bar"><div style={{ width: `${(cur.scored / cur.total) * 100}%`, background: 'var(--up)' }} /></div>}
+          <div className="cq-row">
+            <button className="btn primary" onClick={() => ask(cur)} disabled={!!busy || !countFor(cur)}>Run {cur.label} ({n(countFor(cur))})</button>
+            {seg !== 'all' && <button className="btn" onClick={() => ask(all)} disabled={!!busy || !countFor(all)}>Run all products ({n(countFor(all))})</button>}
+            <select className="sel" value={mode} onChange={e => setMode(e.target.value)}>
+              <option value="unscored">Only pages not scored yet</option>
+              <option value="all">Everything (re-check)</option>
+            </select>
+            <label className="cq-faint-i">Workers <select className="sel" value={workers} onChange={e => setWorkers(Number(e.target.value))}>{[1, 2, 3, 4, 6, 8].map(v => <option key={v}>{v}</option>)}</select></label>
+          </div>
+          {confirm && (
+            <div className="cq-confirm">
+              Queue <b>{n(confirm.count)}</b> {confirm.label} pages? About <b>{n(confirm.count)}</b> Firecrawl credits{mode === 'unscored' ? <> and <b>~${Math.round(confirm.count * cost)}</b> Claude</> : <> and up to <b>~${Math.round(confirm.count * cost)}</b> Claude (unchanged pages skip Claude)</>}. ~{Math.max(1, Math.round((confirm.count * 25) / workers / 60))} min with {workers} workers.
+              <div className="cq-row"><button className="btn primary sm" onClick={() => run(confirm.segment)}>Yes, run it</button><button className="btn sm ghost" onClick={() => setConfirm(null)}>Cancel</button></div>
+            </div>
+          )}
+          {msg && <div className="cq-faint-i">{msg}</div>}
+        </>}
+      </div>
+
+      {d?.rows?.length > 0 && (
+        <div className="cq-panel">
+          <div className="cq-panel-head"><b>{cur?.label} pages</b>
+            <input className="cq-input" placeholder="Filter by URL or game…" value={q} onChange={e => setQ(e.target.value)} />
+            <select className="sel" value={sort} onChange={e => setSort(e.target.value)}>{PROD_SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+            <span className="cq-faint-i">{n(rows.length)} pages</span>
+          </div>
+          <div className="cq-scroll"><table className="cq-table sm">
+            <thead><tr><th>Page</th>{seg === 'all' && <th>Segment</th>}<th>Score</th>{DIMS.map(([k, l]) => <th key={k} title={l}>{l.split(' ')[0].slice(0, 7)}</th>)}<th>Checked</th><th>Status</th></tr></thead>
+            <tbody>{rows.slice(0, limit).map(r => (
+              <tr key={r.url}>
+                <td title={r.url}>{r.crawlId ? <button className="cq-link" onClick={() => onOpen(r.crawlId)}>{path(r.url)}</button> : <a className="cq-faint" href={r.url} target="_blank" rel="noreferrer">{path(r.url)}</a>}</td>
+                {seg === 'all' && <td className="cq-faint">{d.segments.find(s => s.key === r.segment)?.label}</td>}
+                <td><b style={{ color: color(r.overall) }}>{sc(r.overall)}</b></td>
+                {DIMS.map(([k]) => <td key={k} style={{ color: color(r.dims?.[k]) }}>{sc(r.dims?.[k])}</td>)}
+                <td className="cq-faint">{fmtDate(r.scoredAt)}</td>
+                <td>{r.queue ? <span className={`cq-qs cq-qs-${r.queue}`} title={r.error || ''}>{r.queue}</span> : r.overall == null ? <span className="cq-faint">not scored</span> : null}</td>
+              </tr>
+            ))}</tbody></table></div>
+          {rows.length > limit && <div className="cq-row"><button className="btn sm ghost" onClick={() => setLimit(limit + 300)}>Show more ({n(rows.length - limit)} left)</button></div>}
+        </div>
+      )}
+      {!d && !err && <div className="cq-busy"><div className="cq-spin" />Loading products…</div>}
     </div>
   );
 }

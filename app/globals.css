@@ -611,3 +611,6 @@ button.logo { background: none; border: 0; padding: 0; cursor: pointer; }
 .cq-live { display: inline-flex; align-items: center; gap: 6px; color: var(--blue-light); font-size: 12px; font-weight: 700; }
 .cq-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--blue-light); animation: cqpulse 1.2s ease-in-out infinite; }
 @keyframes cqpulse { 50% { opacity: .3; } }
+.cq-confirm { background: var(--panel-2); border: 1px solid var(--blue); border-radius: 8px; padding: 10px 12px; margin: 6px 0; font-size: 13px; }
+.cq-confirm .cq-row { margin: 8px 0 0; }
+.cq-kpis b i { font-style: normal; font-size: 12px; font-weight: 700; }

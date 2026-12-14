@@ -2,9 +2,10 @@
 import { useEffect, useState } from 'react';
 import { color, fmtDate, path, sc, api, Usage } from './ui';
 import Result from './Result';
-import { ImportView, PrepublishView, TeamView, AlertsView, CalibrationView } from './Views';
+import { ImportView, PrepublishView, TeamView, AlertsView, CalibrationView, ProductsView } from './Views';
+import { SEGMENTS } from '@/lib/segments';
 
-const TABS = [['pages', 'Pages'], ['import', 'Import'], ['draft', 'Pre-publish'], ['team', 'Team'], ['alerts', 'Alerts'], ['calibration', 'Calibration']];
+const TABS = [['pages', 'Pages'], ['products', 'Products'], ['import', 'Import'], ['draft', 'Pre-publish'], ['team', 'Team'], ['alerts', 'Alerts'], ['calibration', 'Calibration']];
 
 export default function Checker() {
   const [tab, setTab] = useState('pages');
@@ -57,7 +58,7 @@ export default function Checker() {
   // Latest check per page for the list; history lives inside each result.
   const latest = Object.values(list.reduce((a, x) => { if (!a[x.url] || a[x.url].scoredAt < x.scoredAt) a[x.url] = x; return a; }, {}));
   const shown = latest
-    .filter(x => (typeF === 'all' || x.pageType === typeF) && (!q || `${x.url} ${x.title || ''} ${x.game || ''}`.toLowerCase().includes(q.toLowerCase())))
+    .filter(x => (typeF === 'all' || x.pageType === typeF || x.productType === typeF) && (!q || `${x.url} ${x.title || ''} ${x.game || ''}`.toLowerCase().includes(q.toLowerCase())))
     .sort((a, b) => sort === 'low' ? (a.overall ?? 9) - (b.overall ?? 9) : sort === 'high' ? (b.overall ?? 0) - (a.overall ?? 0) : b.scoredAt.localeCompare(a.scoredAt));
 
   return (
@@ -82,13 +83,13 @@ export default function Checker() {
               <div className="cq-side-head">Checked pages <span>{latest.length} <button className="cq-link" onClick={loadList}>Refresh</button></span></div>
               <input className="cq-filter" placeholder="Filter by URL, title, game…" value={q} onChange={e => setQ(e.target.value)} />
               <div className="cq-row tight">
-                <select className="sel" value={typeF} onChange={e => setTypeF(e.target.value)}><option value="all">All types</option><option value="blog">Blogs</option><option value="review">Reviews</option><option value="product">Products</option></select>
+                <select className="sel" value={typeF} onChange={e => setTypeF(e.target.value)}><option value="all">All types</option><option value="blog">Blogs</option><option value="review">Reviews</option><option value="product">Products</option>{SEGMENTS.map(g => <option key={g.key} value={g.key}>· {g.label}</option>)}</select>
                 <select className="sel" value={sort} onChange={e => setSort(e.target.value)}><option value="date">Newest</option><option value="low">Lowest score</option><option value="high">Highest score</option></select>
               </div>
               {shown.map(x => (
                 <button key={x.crawlId} className={`cq-item ${result?.pageId && result?.url === x.url ? 'active' : ''}`} onClick={() => open(x.crawlId)}>
                   <b style={{ color: color(x.overall) }}>{sc(x.overall)}</b>
-                  <span><span className="cq-item-path">{path(x.url)}</span><span className="cq-item-meta">{x.pageType} · {fmtDate(x.scoredAt)}</span></span>
+                  <span><span className="cq-item-path">{path(x.url)}</span><span className="cq-item-meta">{x.productType || x.pageType} · {fmtDate(x.scoredAt)}</span></span>
                 </button>
               ))}
               {!latest.length && !listErr && <div className="cq-empty-side">No pages checked yet.</div>}
@@ -101,6 +102,7 @@ export default function Checker() {
             </main>
           </div>
         )}
+        {tab === 'products' && <ProductsView onOpen={open} />}
         {tab === 'import' && <ImportView onChanged={() => { loadList(); }} />}
         {tab === 'draft' && <PrepublishView />}
         {tab === 'team' && <TeamView />}
