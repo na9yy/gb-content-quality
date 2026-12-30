@@ -1,0 +1,7 @@
+.row { position: relative; }
+.row > :first-child { padding-right: 36px; }
+.row:hover > :first-child { background: var(--panel-2); }
+.asking > :first-child { padding-right: 84px; }
+.del { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); min-width: 24px; height: 24px; padding: 0 6px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--faint); font: 700 15px/1 var(--font); cursor: pointer; }
+.del:hover, .del:focus-visible { color: var(--down); background: rgba(242,85,90,.1); }
+.asking .del { color: var(--down); border-color: rgba(242,85,90,.55); background: rgba(242,85,90,.1); font-size: 11px; }
