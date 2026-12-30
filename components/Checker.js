@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { color, fmtDate, path, sc, api, Usage } from './ui';
 import Result from './Result';
+import DeletableRow from './DeletableRow';
 import { ImportView, PrepublishView, TeamView, AlertsView, CalibrationView, ProductsView } from './Views';
 import { SEGMENTS } from '@/lib/segments';
 
@@ -55,6 +56,16 @@ export default function Checker() {
     setBusy(false);
   }
 
+  // Deletes the page with its whole check history.
+  async function remove(x) {
+    try {
+      await api(`/api/results?id=${x.crawlId}`, { method: 'DELETE' });
+      setList(l => l.filter(y => y.url !== x.url)); setListErr('');
+      setResult(r => r?.url === x.url ? null : r);
+      loadUsage();
+    } catch (e) { setListErr(`Could not delete: ${e.message}`); }
+  }
+
   // Latest check per page for the list; history lives inside each result.
   const latest = Object.values(list.reduce((a, x) => { if (!a[x.url] || a[x.url].scoredAt < x.scoredAt) a[x.url] = x; return a; }, {}));
   const shown = latest
@@ -87,10 +98,10 @@ export default function Checker() {
                 <select className="sel" value={sort} onChange={e => setSort(e.target.value)}><option value="date">Newest</option><option value="low">Lowest score</option><option value="high">Highest score</option></select>
               </div>
               {shown.map(x => (
-                <button key={x.crawlId} className={`cq-item ${result?.pageId && result?.url === x.url ? 'active' : ''}`} onClick={() => open(x.crawlId)}>
+                <DeletableRow key={x.crawlId} label={path(x.url)} onDelete={() => remove(x)}><button className={`cq-item ${result?.pageId && result?.url === x.url ? 'active' : ''}`} onClick={() => open(x.crawlId)}>
                   <b style={{ color: color(x.overall) }}>{sc(x.overall)}</b>
                   <span><span className="cq-item-path">{path(x.url)}</span><span className="cq-item-meta">{x.productType || x.pageType} · {fmtDate(x.scoredAt)}</span></span>
-                </button>
+                </button></DeletableRow>
               ))}
               {!latest.length && !listErr && <div className="cq-empty-side">No pages checked yet.</div>}
             </aside>

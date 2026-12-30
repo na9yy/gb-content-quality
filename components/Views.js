@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { color, human, fmtDate, path, n, sc, DIMS, api } from './ui';
 import Result from './Result';
+import DeletableRow from './DeletableRow';
 
 /* ---------- Import ---------- */
 export function ImportView({ onChanged }) {
@@ -110,15 +111,21 @@ export function PrepublishView() {
     catch (e) { setErr(e.message); }
     setBusy(false);
   }
+  async function remove(d) {
+    try {
+      await api(`/api/draft/${d.id}`, { method: 'DELETE' });
+      setErr(''); setRes(r => r?.draftId === d.id ? null : r); load();
+    } catch (e) { setErr(`Could not delete: ${e.message}`); }
+  }
   return (
     <div className="cq-layout">
       <aside className="cq-side">
         <div className="cq-side-head">Recent drafts <span>{list.drafts.length}</span></div>
         {list.drafts.map(d => (
-          <button key={d.id} className={`cq-item ${res?.draftId === d.id ? 'active' : ''}`} onClick={async () => { setErr(''); setRes(await api(`/api/draft?id=${d.id}`)); }}>
+          <DeletableRow key={d.id} label={d.title} onDelete={() => remove(d)}><button className={`cq-item ${res?.draftId === d.id ? 'active' : ''}`} onClick={async () => { setErr(''); setRes(await api(`/api/draft?id=${d.id}`)); }}>
             <b style={{ color: color(d.overall == null ? null : Number(d.overall)) }}>{sc(d.overall)}</b>
             <span><span className="cq-item-path">{d.title}</span><span className="cq-item-meta">{d.page_type} · {d.source === 'gdoc' ? 'Google Doc' : 'pasted'} · {fmtDate(d.created_at)}</span></span>
-          </button>
+          </button></DeletableRow>
         ))}
       </aside>
       <main>
